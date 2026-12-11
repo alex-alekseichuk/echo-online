@@ -1,0 +1,18 @@
+{
+  "name": "32-websocket-echo",
+  "version": "1.0.0",
+  "description": "",
+  "license": "ISC",
+  "author": "",
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  },
+  "allowScripts": {
+    "level@10.0.0": true
+  }
+}
