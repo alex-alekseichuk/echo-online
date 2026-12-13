@@ -1,33 +1,33 @@
-const crypto = require('node:crypto');
 const utils = require('./common/utils');
+const {createClient} = require("./client");
 
-function Controller(wsServer, channel) {
-    const clients = {};
+function Controller(container, config, log, server) {
+    const channel = container.inject(require('./file_tread'), {filename: config['log-file']});
+
+    const clients = new Map();
     const ctrl = {
-        listen: () => {
-            wsServer.listen();
+        listen: (options) => {
+            server.listen(options);
         },
-        onConnect: (ws) => {
-            const client = {
-                id: crypto.randomUUID(),
-                ws,
-            }
-            ws.id = client.id;
-            clients[client.id] = client;
-            console.log('Client connected');
+        onConnect: (conn) => {
+            const client = createClient(conn);
+            clients.set(conn.id, client);
+            log.info('Client connected');
         },
-        onClose: (ws) => {
-            delete clients[ws.id];
-            console.log('Client disconnected');
+
+        onClose: (conn) => {
+            clients.delete(conn.id);
+            log.info('Client disconnected');
         },
-        onChunk: (ws, chunk) => {
-            if (!ws.id) {
-                console.log('Chunk from unknown client.');
+
+        onChunk: (conn, chunk) => {
+            if (!conn.id) {
+                log.warn('Chunk from unknown client.');
                 return;
             }
-            const client = clients[ws.id];
+            const client = clients.get(conn.id);
             if (!client) {
-                console.log('Chunk from unknown client.');
+                log.warn('Chunk from unknown client.');
                 return;
             }
 
@@ -44,9 +44,10 @@ function Controller(wsServer, channel) {
                 ctrl.onMessage(client, message);
             });
         },
+
         onMessage: (client, message) => {
             const size = Buffer.byteLength(message);
-            console.log(`Received [${size}]: ${message}`);
+            log.info(`Received [${size}]: ${message}`);
 
             if (client.version === undefined) {
                 client.version = message;
@@ -69,7 +70,7 @@ function Controller(wsServer, channel) {
                             if (!chunk) {
                                 return resolve();
                             }
-                            wsServer.sendTo(client.ws, chunk, err => {
+                            server.sendTo(client.ws, chunk, err => {
                                 if (err) {
                                     return resolve(false);
                                 }
@@ -84,11 +85,11 @@ function Controller(wsServer, channel) {
             const line = `${utils.datetimeStr()} ${client.name}: ${message}\n`;
             channel.append(line);
             for (const _client of Object.values(clients)) {
-                wsServer.sendTo(_client.ws, line);
+                server.sendTo(_client.ws, line);
             }
         }
     };
-    wsServer.ctrl = ctrl;
+    server.setController(ctrl);
     return ctrl;
 }
 

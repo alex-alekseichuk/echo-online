@@ -1,15 +1,14 @@
-const crypto = require('node:crypto');
 const utils = require('./common/utils');
 
-function Controller(wsServer, channel) {
+function Controller(server, channel) {
     const clients = {};
     const ctrl = {
-        listen: () => {
-            wsServer.listen();
+        listen: (options) => {
+            server.listen(options);
         },
         onConnect: (ws) => {
             const client = {
-                id: crypto.randomUUID(),
+                id: ws.id,
                 ws,
             }
             ws.id = client.id;
@@ -69,7 +68,7 @@ function Controller(wsServer, channel) {
                             if (!chunk) {
                                 return resolve();
                             }
-                            wsServer.sendTo(client.ws, chunk, err => {
+                            server.sendTo(client.ws, chunk, err => {
                                 if (err) {
                                     return resolve(false);
                                 }
@@ -84,11 +83,11 @@ function Controller(wsServer, channel) {
             const line = `${utils.datetimeStr()} ${client.name}: ${message}\n`;
             channel.append(line);
             for (const _client of Object.values(clients)) {
-                wsServer.sendTo(_client.ws, line);
+                server.sendTo(_client.ws, line);
             }
         }
     };
-    wsServer.ctrl = ctrl;
+    server.setController(ctrl);
     return ctrl;
 }
 

@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 
-function FileChannel(filename) {
+function File_tread(log, filename) {
     const output = fs.createWriteStream(filename, {
         flags: 'a'
     });
@@ -30,11 +30,11 @@ function FileChannel(filename) {
             });
 
             input.on('end', () => {
-                process_cb(null).catch(err => console.error('Transfer complete error:', err));
+                process_cb(null).catch(err => log.error('Transfer complete error:', err));
             });
 
             input.on('error', err => {
-                process_cb(null, err).catch(err => console.error('Read error:', err));
+                process_cb(null, err).catch(err => log.error('Read error:', err));
             });
         },
         append(message) {
@@ -43,4 +43,4 @@ function FileChannel(filename) {
     };
 }
 
-module.exports = FileChannel;
+module.exports = File_tread;
