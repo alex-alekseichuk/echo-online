@@ -1,4 +1,4 @@
-const utils = require('./common/utils');
+const utils = require('./common/core/utils');
 const {createClient} = require("./client");
 
 function Controller(container, config, log, server) {

@@ -1,4 +1,5 @@
 module.exports = {
-    createContainer: require('./container').createContainer,
     utils: require('./utils'),
+    createContainer: require('./container').createContainer,
+    withBeforeAfter: require('./with_before_after'),
 };

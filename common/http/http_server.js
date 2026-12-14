@@ -19,9 +19,10 @@ const http = require('node:http');
 const EventEmitter = require('node:events');
 
 class Unit extends EventEmitter {
-    constructor(http_server) {
+    constructor(http_server, log) {
         super();
-        this.http_server = http_server;
+        this.httpServer = http_server;
+        this.log = log;
         this.unit_ready = false;
     }
 
@@ -29,6 +30,9 @@ class Unit extends EventEmitter {
         this.http_server.listen_p().then(() => {
             this.unit_ready = true;
             this.emit('ready');
+        }).catch((error) => {
+            this.log.error(`unit start failed: ${error.message}`);
+            this.emit('error', error);
         });
     }
 
@@ -40,12 +44,13 @@ class Unit extends EventEmitter {
     }
 }
 
-function http_server(config, log, http_app, _name = 'http_server') {
+function httpServer(config, log, http_app, _name = 'http_server') {
     let server;
 
-    const httpConfig = config[_name] ?? {
+    const httpConfig = {
         host: 'localhost',
         port: 3000,
+        ...config?.[_name],
     };
 
     if (httpConfig.secure) {
@@ -71,51 +76,63 @@ function http_server(config, log, http_app, _name = 'http_server') {
     //     });
     // });
 
+    // Without this, an unhandled 'error' event after startup
+    // crashes the process.
+    server.on('error', (error) => {
+        log.error(`${_name} error: ${error.message}`);
+    });
+
     server.listen_p = function(options) {
         if (server.listening) {
             return Promise.resolve();
         }
 
+        // A listen already in flight: reuse the pending promise
+        // instead of calling server.listen twice.
+        if (server._listen_p) {
+            return server._listen_p;
+        }
+
         const host = options?.host ?? httpConfig.host;
         const port = options?.port ?? httpConfig.port;
 
-        return new Promise((resolve, reject) => {
-            server.once('error', reject);
+        server._listen_p = new Promise((resolve, reject) => {
+            const onError = (error) => {
+                // Allow a retry after a failed start.
+                server._listen_p = null;
+                reject(error);
+            };
+
+            server.once('error', onError);
 
             server.listen(port, host, () => {
-                server.removeListener('error', reject);
+                server.removeListener('error', onError);
+                server._listen_p = null;
 
                 log.info(`${_name} started on ${host}:${port}`);
                 resolve();
             });
-        });    };
+        });
 
-    server._unit = () => new Unit(server);
+        return server._listen_p;
+    };
+
+    server._unit = () => new Unit(server, log);
 
     return server;
 }
 
-http_server.config = (env, options) => {
-    const prefix = options?.name ? `${options.name.toUpperCase()}` : 'HTTP_SERVER';
+// [httpServer]: {
+//     port: jst.number().min(1).max(65535).done(),
+//     host: jst.string().done(),
+//     secure: jst.boolean().done(),
+//     cert: jst.string().done(),
+//     key: jst.string().done(),
+//     timeout: jst.number().min(0).done(),
+//     headersTimeout: jst.number().min(0).done(),
+//     keepAliveTimeout: jst.number().min(0).done(),
+//     maxHeadersCount: jst.number().min(1).done(),
+//     requestTimeout: jst.number().min(0).done(),
+// },
 
-    return {
-        [options?.name ?? 'http_server']: {
-            port: env.get(`${prefix}_PORT`).default('3000').asInt(),
-        },
-    };
-};
-
-http_server.config_schema = (options) => ({
-    [options?.name ?? 'http_server']: (jst) => ({
-        type: 'object',
-        additionalProperties: false,
-        required: [
-            'port',
-        ],
-        properties: {
-            port: jst.number().min(1).max(65535).done(),
-        },
-    }),
-});
-
-module.exports = http_server;
+module.exports = httpServer;

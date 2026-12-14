@@ -1,6 +1,6 @@
 'use strict';
 
-const {hasMethods} = require('./utils');
+const {hasMethods} = require('../../utils');
 const {createContainer} = require('../../../common/core/container');
 
 describe('Context module', () => {
