@@ -3,10 +3,25 @@
  *   |               |
  *   |--* Clients *--|
  */
+
+const { parseArgs } = require('node:util');
+const { values: args } = parseArgs({
+    options: {
+        port: { type: 'string', default: '8080' },
+        'log-file': { type: 'string', default: './channel.log' },
+    },
+});
+const config = {
+    WsServer: {
+        port: Number(args.port ?? process.environment),
+    },
+    'log-file': args['log-file'],
+};
+
 const container = require("#core").createContainer();
 const http = require("#http");
 container
-    .addDirectly('config', require('./config'))
+    .addDirectly('config', config)
     .registerAs(require('#logger').console_logger, 'log')
 
     .register(http.http_server, {

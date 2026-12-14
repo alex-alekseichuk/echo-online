@@ -1,23 +1,45 @@
 /**
  * IoC/DI container.
- * - registration:
+ * - full registration:
  *      1. injection,
  *      2. instantiation,
  *      3. add result as a reference into container
- * - injection:
+ * - pure injection:
  *      1. collect all the dependencies/arguments for
  *          - the factory function
  *          - or the Class constructor
- *      2. call the function or create an instance of the class
+ *      2. instantiation: call the function or create an instance of the class
  * - add reference (direct or proxy), default is direct
  *
  * Proxy reference:
- *   - can declare and use dependency before its definition
+ *   - can declare and reference a dependency before its definition
  *   - can be exchanged in runtime.
+ *
+ * Usage:
+ *   manually: container.ref_name
  */
 const {isPromise, toSnake, toCamel} = require('./utils');
 
 const reIsClass = RegExp('^class ');
+
+// Symbol key of the set of registered dependency names.
+// Being a symbol, registered dependencies cannot collide with this registry.
+const DEPS = Symbol('containerDependencies');
+
+// Names that must never resolve to a container interface member or an
+// Object.prototype member instead of a registered dependency.
+const reservedNames = new Set([
+  'clone',
+  'register', 'registerAs', 'registerDirectly', 'registerDirectlyAs',
+  'registerProxy', 'registerProxyAs',
+  'addDirectly', 'addProxy', 'addRef', 'remove',
+  'inject',
+  '_options', '_correctName', '_injectArgs', '_register', '_add', '_addSingle',
+  '_getLogger', '_failOrWarning',
+  '__proto__', 'constructor',
+  'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf',
+  'propertyIsEnumerable', '__defineGetter__', '__defineSetter__', '__lookupSetter__',
+]);
 
 module.exports = {
   createContainer,
@@ -41,6 +63,7 @@ function createContainer(options) {
 
   return {
     _options,
+    [DEPS]: new Set(),
 
     /**
      * Create one more container based on current one.
@@ -55,8 +78,19 @@ function createContainer(options) {
     clone(dependencies) {
       const container = Object.create(this);
 
+      // Each container keeps its own dependency registry,
+      // initialized with the names visible from its parent.
+      container[DEPS] = new Set(this[DEPS]);
+
       if (dependencies) {
-        Object.assign(container, dependencies);
+        for (const [key, value] of Object.entries(dependencies)) {
+          if (key === '__proto__') {
+            throw new Error('Illegal dependency name: __proto__');
+          }
+
+          container[key] = value;
+          container[DEPS].add(key);
+        }
       }
 
       return container;
@@ -114,30 +148,65 @@ function createContainer(options) {
       const direct = typeof _direct !== 'undefined' ? _direct : this._options.direct;
       const _name = this._correctName(name);
 
-      if (!Object.prototype.hasOwnProperty.call(this, _name)) {
-        if (typeof ref !== 'object' || direct) {
-          this[_name] = ref;
+      // Refuse the `__proto__` name: assigning it would re-point
+      // the container's prototype.
+      if (name === '__proto__' || _name === '__proto__') {
+        throw new Error('Illegal dependency name: __proto__');
+      }
 
-          return this;
+      if (!Object.prototype.hasOwnProperty.call(this, _name)) {
+        if (typeof ref !== 'object' || ref === null || direct) {
+          this[_name] = ref;
+        } else {
+          const holder = {
+            __proxy: true,
+            __impl: ref,
+          };
+
+          this[_name] = makeProxy(holder);
         }
 
-        const proxy = Object.create(ref);
-
-        proxy.__proxy = true;
-        this[_name] = proxy;
+        this[DEPS].add(_name);
 
         return this;
       }
 
       const existing = this[_name];
 
-      if (existing.__proxy) {
-        Object.setPrototypeOf(existing, ref);
+      if (!direct) {
+        // Proxy requested over an existing value: (re)create a swappable proxy.
+        const holder = {
+          __proxy: true,
+          __impl: ref,
+        };
+
+        this[_name] = makeProxy(holder);
+
+        return this;
+      }
+
+      if (existing && existing.__proxy) {
+        existing.__impl = ref;
 
         return this;
       }
 
       this[_name] = ref;
+
+      return this;
+    },
+
+    /**
+     * Remove a reference from the container.
+     *
+     * @param {string} name - The name of the dependency
+     * @return {Object} Current container
+     */
+    remove(name) {
+      const _name = this._correctName(name);
+
+      delete this[_name];
+      this[DEPS].delete(_name);
 
       return this;
     },
@@ -194,8 +263,9 @@ function createContainer(options) {
     _injectArgs(names, dependencies, custom_name) {
       const self = this;
 
-      return names.map((name) => {
-        let optional = false;
+      return names.map((entry) => {
+        let name = typeof entry === 'string' ? entry : entry.name;
+        let optional = typeof entry === 'object' && !!entry.hasDefault;
 
         if (name[0] === '_') {
           name = name.slice(1);
@@ -214,8 +284,18 @@ function createContainer(options) {
           return self[name] ?? custom_name;
         }
 
-        if (typeof self[name] !== 'undefined') {
-          return self[name];
+        // Dependencies are stored under the name-corrected key, so lookup
+        // must apply the same correction as add.
+        const lookup = self._correctName(name);
+
+        if (self[DEPS].has(lookup)) {
+          return self[lookup];
+        }
+
+        // Fall back to directly assigned values, but never to container
+        // interface members or Object.prototype members.
+        if (typeof self[lookup] !== 'undefined' && !reservedNames.has(lookup)) {
+          return self[lookup];
         }
 
         if (optional || name === 'options') {
@@ -249,11 +329,17 @@ function createContainer(options) {
 
       const direct = typeof _direct !== 'undefined' ? _direct : this._options.direct;
 
-      if (typeof dependenciesOrName === 'string') {
+      if (typeof dependenciesOrName === 'string' && !name) {
         name = dependenciesOrName;
       }
 
       const dependencies = typeof dependenciesOrName === 'string' ? undefined : dependenciesOrName;
+
+      if (!factory) {
+        self._failOrWarning('Can\'t register: factory is not defined');
+
+        return self;
+      }
 
       if (typeof factory !== 'function') {
         if (name) {
@@ -262,6 +348,8 @@ function createContainer(options) {
           self._add(factory.__name, factory, direct);
         } else if (factory.__components) {
           self._add(null, factory, direct);
+        } else {
+          self._failOrWarning('Can\'t register value without a name');
         }
 
         return self;
@@ -273,6 +361,12 @@ function createContainer(options) {
 
       if (!ref) {
         self._failOrWarning(`Can't instantiate ${_name}`);
+
+        return self;
+      }
+
+      if (!_name && !(ref && ref.__components)) {
+        self._failOrWarning('Can\'t register factory without a name');
 
         return self;
       }
@@ -350,50 +444,248 @@ function createContainer(options) {
 
 const reRemoveBlockComment = RegExp('\\/\\*[\\s\\S]*?\\*\\/', 'g'); // Remove comments of the form /* ... */
 const reRemoveLineComment = RegExp('\\/\\/(.)*', 'g'); // Removing comments of the form //
-const reRemoveBody = RegExp('{[\\s\\S]*}'); // Remove body of the function { ... }
-const reRemoveArrow = RegExp('=>', 'g'); // removing '=>' if func is arrow function
 
 /**
- * Get arguments names of the function.
+ * Extract the parameter list between the opening parenthesis at openIndex
+ * and its matching closing parenthesis. Nested parentheses, array/object
+ * literals and string literals inside default values do not break the match.
+ * @param {string} str - source of the function or class
+ * @param {number} openIndex - index of the opening '('
+ * @return {string} parameter list
+ */
+function getParamList(str, openIndex) {
+  let depth = 0;
+  let quote = null;
+
+  for (let i = openIndex; i < str.length; i++) {
+    const ch = str[i];
+
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        return str.slice(openIndex + 1, i);
+      }
+    }
+  }
+
+  return str.slice(openIndex + 1);
+}
+
+/**
+ * Find the index of the top-level '=' (default value separator),
+ * ignoring '=' inside nested structures and string literals.
+ * @param {string} str - a single parameter
+ * @return {number} index of '=' or -1
+ */
+function findTopLevelEquals(str) {
+  let depth = 0;
+  let quote = null;
+
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth++;
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      depth--;
+    } else if (ch === '=' && depth === 0) {
+      return i;
+    }
+  }
+
+  return -1;
+}
+
+/**
+ * Split a parameter list by top-level commas and extract each parameter's
+ * name and whether it has a default value.
+ * @param {string} list - parameter list
+ * @return {Array} list of {name, hasDefault} entries
+ */
+function getArgs(list) {
+  const parts = [];
+  let depth = 0;
+  let quote = null;
+  let start = 0;
+
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i];
+
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth++;
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      depth--;
+    } else if (ch === ',' && depth === 0) {
+      parts.push(list.slice(start, i));
+      start = i + 1;
+    }
+  }
+
+  parts.push(list.slice(start));
+
+  return parts
+      .map((param) => {
+        const trimmed = param.trim();
+
+        if (!trimmed) {
+          return null;
+        }
+
+        const eq = findTopLevelEquals(trimmed);
+        const name = (eq === -1 ? trimmed : trimmed.slice(0, eq)).trim();
+
+        if (!name) {
+          return null;
+        }
+
+        return {name, hasDefault: eq !== -1};
+      })
+      .filter((entry) => entry !== null);
+}
+
+/**
+ * Get arguments of the function.
  * @param {function} func - target function
- * @return {Array} arrays of args names
+ * @return {Array} list of {name, hasDefault} entries
  */
 function getFuncArgs(func) {
   const str = func.toString()
       .replace(reRemoveBlockComment, '') // Remove comments of the form /* ... */
       .replace(reRemoveLineComment, '') // Removing comments of the form //
-      .replace(reRemoveBody, '') // Remove body of the function { ... }
-      .replace(reRemoveArrow, '') // removing '=>' if func is arrow function
       .trim();
 
-  // Start parameter names after first '('
-  const start = str.indexOf('(') + 1;
+  // Parameters start after the first '('
+  const openIndex = str.indexOf('(');
 
-  // End parameter names is just before last ')'
-  const end = str.length - 1;
-
-  return getArgs(str.substring(start, end));
-}
-
-const reGetConstructor = new RegExp('constructor\\(([^)]*)\\)\\s*\\{');
-
-function getClassConstructorArgs(clazz) {
-  const match = clazz.toString().match(reGetConstructor);
-
-  if (!match || match.length < 2) {
-    const parentClass = Object.getPrototypeOf(clazz);
-    if (!parentClass) return null;
-    return getClassConstructorArgs(parentClass);
+  if (openIndex < 0) {
+    return [];
   }
 
-  return getArgs(match[1].trim());
+  return getArgs(getParamList(str, openIndex));
 }
 
-const reRemoveDefault = RegExp('=[\\s\\S]*', 'g');
+/**
+ * Get constructor arguments of the class.
+ * A class without an explicit constructor (and without an inherited one)
+ * takes no arguments.
+ * @param {function} clazz - target class
+ * @return {Array} list of {name, hasDefault} entries
+ */
+function getClassConstructorArgs(clazz) {
+  const str = clazz.toString();
+  const match = str.match(/constructor\s*\(/);
 
-function getArgs(str) {
-  return str.split(',')
-      .map((element) => element.replace(reRemoveDefault, '').trim())
-      .filter((element) => element.length > 0);
+  if (match) {
+    const openIndex = match.index + match[0].length - 1;
+    return getArgs(getParamList(str, openIndex));
+  }
+
+  const parentClass = Object.getPrototypeOf(clazz);
+
+  if (!parentClass) {
+    return [];
+  }
+
+  return getClassConstructorArgs(parentClass);
 }
 
+/**
+ * Wrap a reference into a proxy object whose `this` is bound to the
+ * underlying implementation, so method calls and mutations reach the
+ * original object. The implementation can be exchanged at runtime by
+ * re-assigning `__impl`.
+ * @param {Object} holder - {__proxy, __impl}
+ * @return {Object} proxy object
+ */
+function makeProxy(holder) {
+  return new Proxy(holder, {
+    get(target, prop) {
+      if (prop === '__proxy' || prop === '__impl') {
+        return target[prop];
+      }
+
+      const impl = target.__impl;
+
+      if (impl == null) {
+        return undefined;
+      }
+
+      const value = impl[prop];
+
+      return typeof value === 'function' ? value.bind(impl) : value;
+    },
+    set(target, prop, value) {
+      if (prop === '__proxy' || prop === '__impl') {
+        target[prop] = value;
+        return true;
+      }
+
+      const impl = target.__impl;
+
+      if (impl != null) {
+        impl[prop] = value;
+      }
+
+      return true;
+    },
+    has(target, prop) {
+      if (prop === '__proxy' || prop === '__impl') {
+        return true;
+      }
+
+      const impl = target.__impl;
+
+      return impl != null && prop in impl;
+    },
+  });
+}

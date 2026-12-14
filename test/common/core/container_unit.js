@@ -1,7 +1,5 @@
 'use strict';
 
-// Unit tests for common/core/container.js.
-// Run with: npx vitest run  (see vitest.config.js — globals are enabled, so no imports needed).
 const {hasMethods} = require('./utils');
 const {createContainer} = require('../../../common/core/container');
 
@@ -148,8 +146,8 @@ describe('Context module', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // P0 — critical defects. These tests encode the expected behavior and are
-  // expected to FAIL against the current implementation.
+  // P0 — critical defects (fixed). These tests encode the expected behavior
+  // and are expected to PASS.
   // ---------------------------------------------------------------------------
   describe('P0 — critical defects', () => {
     it('P0: proxy reference must not break `this` binding of the original object', () => {
@@ -183,9 +181,10 @@ describe('Context module', () => {
       }
 
       expect(() => c.register(WithDefault)).not.toThrow();
-      expect(c.withDefault).toBeInstanceOf(WithDefault);
+      // naming: 'none' (default) stores the class under its raw name.
+      expect(c.WithDefault).toBeInstanceOf(WithDefault);
       // `z` is declared after a defaulted parameter — it must not be dropped by arg parsing.
-      expect(c.withDefault.z).toBe(30);
+      expect(c.WithDefault.z).toBe(30);
     });
 
     it('P0: default parameter values must not swallow subsequent parameters (function)', () => {
@@ -200,7 +199,8 @@ describe('Context module', () => {
       const c = createContainer();
       class NoArgs {}
       expect(() => c.register(NoArgs)).not.toThrow();
-      expect(c.noArgs).toBeInstanceOf(NoArgs);
+      // naming: 'none' (default) stores the class under its raw name.
+      expect(c.NoArgs).toBeInstanceOf(NoArgs);
     });
 
     it('P0: registerAs must honor the explicit name argument', () => {
@@ -214,7 +214,8 @@ describe('Context module', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // P1 — reliability defects. Expected to FAIL against the current implementation.
+  // P1 — reliability defects (fixed). These tests encode the expected behavior
+  // and are expected to PASS.
   // ---------------------------------------------------------------------------
   describe('P1 — reliability defects', () => {
     it('P1: "__proto__" must not be usable to re-point the container prototype', () => {
@@ -272,7 +273,8 @@ describe('Context module', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // P2 — robustness gaps. Expected to FAIL against the current implementation.
+  // P2 — robustness gaps (fixed). These tests encode the expected behavior
+  // and are expected to PASS.
   // ---------------------------------------------------------------------------
   describe('P2 — robustness gaps', () => {
     it('P2: container must support removing registered references', () => {
