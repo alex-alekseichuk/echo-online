@@ -8,8 +8,8 @@
  * Service Unit (AKA Unit) interface:
  *   - start()
  *   - stop()
- *   - _is_unit = true, to mark the component as unit
- *   - _unitDependencies is optional array of unit dependencies
+ *   - is_unit = true, to mark the component as unit
+ *   - unitDependencies is optional array of unit dependencies
  *   It's called by Service Controller.
  *
  * Unit Controller interface has methods:
@@ -46,13 +46,19 @@ function serviceCtrl(container, log) {
     function _startUnit(rec) {
         if (rec.status !== STOPPED) return;
         rec.status = STARTING;
-        rec.unit.start();
+        if (rec.unit.start)
+            rec.unit.start();
+        else
+            ctrl.onStart(rec);
     }
 
     function _stopUnit(rec) {
         if (rec.status !== READY) return;
         rec.status = STOPPING;
-        rec.unit.stop();
+        if (rec.unit.stop)
+            rec.unit.stop();
+        else
+            ctrl.onStop(rec);
     }
 
     const ctrl = {
@@ -102,7 +108,7 @@ function serviceCtrl(container, log) {
                     let ready = true;
                     if (r.dependencies) {
                         for (const dep of r.dependencies) {
-                            if (dep.status !== READY) {
+                            if (dep?.status !== READY) {
                                 ready = false;
                                 break;
                             }
@@ -120,9 +126,9 @@ function serviceCtrl(container, log) {
             if (rec.dependencies) {
                 for (const r of rec.dependencies) {
                     let stopped = true;
-                    if (r.dependants) {
+                    if (r?.dependants) {
                         for (const dep of r.dependants) {
-                            if (dep.status !== STOPPED) return; {
+                            if (dep.status !== STOPPED) {
                                 stopped = false;
                                 break;
                             }
@@ -141,6 +147,7 @@ function serviceCtrl(container, log) {
 
         addUnit(unit, _name) {
             const name = _name ?? unit.__name ?? unit.name;
+
             if (!name) {
                 log.error("Can't get the unit name.");
                 return false;
@@ -150,13 +157,14 @@ function serviceCtrl(container, log) {
                 name,
                 status: STOPPED,
                 unit,
-                dependencies: unit._unitDependencies,
+                dependencies: unit.unitDependencies,
             };
 
             records.push(record);
 
             if (record.dependencies) {
-                for (let dependsOn of record.dependencies) {
+                for (let iDep in record.dependencies) {
+                    const dependsOn = record.dependencies[iDep];
                     let dependsOnUnit;
                     if (typeof dependsOn === 'string') {
                         dependsOnUnit = container[dependsOn];
@@ -169,10 +177,14 @@ function serviceCtrl(container, log) {
                     }
 
                     const rec = dependsOnUnit._unitRecord;
+
                     if (!rec) {
                         log.error(`Can't add ${name} unit because its dependency ${dependsOn} is not a valid unit.`);
+                        record.dependencies[iDep] = null;
                         return false;
                     }
+
+                    record.dependencies[iDep] = rec;
 
                     if (!rec.dependants) rec.dependants = [];
                     rec.dependants.push(record);

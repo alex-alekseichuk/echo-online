@@ -1,10 +1,10 @@
 /**
  * WebSocket server.
- * It depends on some http_server.
- * It's ok to run several ws_server's distinguished by the name.
+ * It depends on some httpServer.
+ * It's ok to run several wsServer's distinguished by the name.
  * It needs to create it.
- * Then create its controller, and use ws_server as controller dependency.
- * In the controller constructor it needs to call setController, to configure it on ws_server side.
+ * Then create its controller, and use wsServer as controller dependency.
+ * In the controller constructor it needs to call setController, to configure it on wsServer side.
  */
 const WebSocket = require('ws');
 
@@ -15,184 +15,168 @@ const READY_STATES = [
     'The connection is closed or couldn\'t be opened',
 ];
 
-class WsServer {
-    constructor(config, log, http_server, _name, _ping_period) {
-        this.log = log;
-        this.http_server = http_server;
-        this.name = _name ?? 'ws_server';
-        this.ping_period = _ping_period;
+function wsServer(config, log, httpServer, ctrl, _authHttpReq, _name, _ping_period) {
+    const name = _name ?? 'wsServer';
+    let closed = false;
 
-        this.url = config[this.name]?.path || null;
+    const url = config[name]?.path || null;
 
-        // id -> ws
-        this.connections = new Map();
-
-        this.init();
+    function withUrl(message) {
+        return `ws ${url} ${message}`;
     }
 
-    setController(ctrl) {
-        this.ctrl = ctrl;
+    function withWs(ws, message) {
+        return withUrl(`${message}, state: ${READY_STATES[ws.readyState]}; open: ${ws.OPEN}`);
     }
 
-    init() {
-        this.ws_server = new WebSocket.Server({
-            noServer: true,
-        });
+    const wss = new WebSocket.Server({
+        noServer: true,
+    });
 
-        this.http_server.on('upgrade', async (req, socket, head) => {
-            if (this.url && this.url !== req.base_url) {
-                this.log.debug(this.withUrl(`skips upgrading for ${req.base_url}`));
+    function closeConn(conn) {
+        conn.stream?.end();
+        conn.ws.close(1000, 'On close');
+        ctrl.onDisconnect?.(conn);
+    }
 
+    httpServer.on('upgrade', async (req, socket, head) => {
+        if (closed) {
+            this.log.debug(`ws server is closed: skips upgrading ws connection`);
+            return;
+        }
+
+        if (url && url !== req.base_url) {
+            this.log.debug(`skips upgrading ws connection for ${req.base_url}`);
+            return;
+        }
+
+        const conn = {
+            close() {
+                closeConn(this);
+            },
+            send(chunk, cb) {
+                if (this.ws.readyState !== WebSocket.OPEN) {
+                    log.warn(withWs(this.ws, `Connection is not open`));
+                    return false;
+                }
+
+                try {
+                    // log.debug(withWs(this,ws, `sending: ${request}`));
+                    this.ws.send(chunk, {binary: true}, cb);
+
+                    return true;
+                } catch (error) {
+                    log.error(withWs(this.ws, 'Error on sending message'), error);
+
+                    return false;
+                }
+            },
+            isReady() {
+                return this.ws.readyState === conn.ws.OPEN;
+            },
+        };
+
+        if (_authHttpReq) {
+            conn.auth = await _authHttpReq(req);
+
+            if (!conn.auth) {
+                socket.destroy();
+                log.debug(this.withUrl('unauthorized connection'));
                 return;
             }
+        }
 
-            let ctx;
+        wss.handleUpgrade(req, socket, head, (ws) => {
+            conn.ws = ws;
+            conn.stream = WebSocket.createWebSocketStream(ws);
 
-            if (this.ctrl.auth) {
-                ctx = await this.ctrl.auth(req);
-
-                if (!ctx) {
-                    socket.destroy();
-                    this.log.debug(this.withUrl('unauthorized connection'));
-
-                    return;
-                }
-            } else {
-                ctx = {};
-            }
-
-            if (!ctx.id) {
-                ctx.id = crypto.randomUUID();
-            }
-
-            this.ws_server.handleUpgrade(req, socket, head, (ws) => {
-                this.connections.set(ctx.id, ws);
-
-                ws.on('message', async (message) => {
-                    this.log.debug(this.withWs(ws, `received: ${message.toString()}`));
-                    await this.ctrl.onMessage?.(ctx, message);
-                });
-
-                ws.on('open', () => {
-                    this.log.info(this.withWs(ws, 'open'));
-                });
-
-                ws.on('close', (code, reason) => {
-                    this.closeConnection(ctx, ws, 'On close');
-                    this.log.info(this.withWs(ws, `close with code [${code}:${reason}] CLOSED`));
-                });
-
-                ws.on('unexpected-response', (data) => {
-                    this.closeConnection(ctx, ws, 'On unexpected-response');
-                    this.log.info(this.withWs(ws, `unexpected-response data: ${data.toString()} CLOSE`));
-                });
-
-                ws.on('error', (webSocketError = {}) => {
-                    try {
-                        this.closeConnection(ctx, ws, 'On error');
-                    } catch (error) {
-                        // Sentry.captureException(error);
-                        this.log.error(this.withWs(ws, 'Error on sending error'), error);
-                    }
-
-                    this.log.info(this.withWs(ws, 'error'), webSocketError, 'CLOSE');
-                });
-
-                this.ctrl.onConnect?.(ctx);
+            ws.on('close', (code, reason) => {
+                log.info(`close ws connection [${code}:${reason}] CLOSED`);
+                closeConn(conn);
             });
+
+            ws.on('error', (webSocketError = {}) => {
+                log.error(`close ws connection ${webSocketError} CLOSE`);
+                try {
+                    closeConn(conn);
+                } catch (error) {
+                    log.error('Error on sending error', error);
+                }
+            });
+
+            ws.isAlive = true;
+            ws.on('pong', () => {
+                ws.isAlive = true;
+            });
+
+            ctrl.onConnect?.(conn);
         });
+    });
 
-        this.ws_server.on('error', (error) => {
-            this.log.error(this.withUrl('error:'), error);
-        });
+    wss.on('error', (error) => {
+        log.error(error);
+    });
 
-        this.ws_server.on('close', () => {
-            this.log.info(this.withUrl('closed'));
+    wss.on('close', () => {
+        log.info('ws server closed');
+        _onClose();
+    });
 
-            if (this.pingInterval) {
-                clearInterval(this.pingInterval);
-                this.pingInterval = null;
+    let pingInterval = null;
+
+    pingInterval = setInterval(() => {
+        for (const ws of wss.clients) {
+            if (ws.isAlive === false) {
+                ws.terminate();
+                continue;
             }
 
-            this.connections.clear();
-            this.ctrl.onClose?.();
-        });
+            ws.isAlive = false;
+            ws.ping();
+        }
+    }, _ping_period ?? 30_000);
 
-        if (this.ping_period) {
-            this.pingInterval = setInterval(() => {
-                for (const ws of this.connections.values()) {
-                    ws.ping();
+    function _onClose() {
+        closed = true;
+        if (pingInterval) {
+            clearInterval(pingInterval);
+            pingInterval = null;
+        }
+    }
+
+    const server = {
+        close() {
+            _onClose();
+
+            // Close all existing WebSocket connections.
+            for (const ws of wss.clients) {
+                ws.close(1001, 'Server shutting down');
+            }
+
+            const timeout = setTimeout(() => {
+                for (const ws of wss.clients) {
+                    ws.terminate();
                 }
-            }, this.ping_period);
-        }
-    }
+            }, 5000);
 
-    sendTo(id, message) {
-        const ws = this.connections.get(id);
+            wss.close(() => clearTimeout(timeout));
+        },
+    };
 
-        if (!ws) {
-            this.log.warn(this.withUrl(`No connection found for id ${id}`));
-
-            return Promise.resolve(false);
-        }
-
-        return this.sendToWs(ws, message);
-    }
-
-    async sendAll(message) {
-        for (const ws of this.connections.values()) {
-            await this.sendToWs(ws, message);
-        }
-    }
-
-    sendToWs(ws, message) {
-        if (ws.readyState !== WebSocket.OPEN) {
-            this.log.warn(this.withWs(ws, `Connection is not open, state: ${READY_STATES[ws.readyState]}`));
-
-            return Promise.resolve(false);
-        }
-
-        try {
-            const request = JSON.stringify(message);
-
-            this.log.debug(this.withWs(ws, `sending: ${request}`));
-            ws.send(request);
-
-            return Promise.resolve(true);
-        } catch (error) {
-            this.log.error(this.withWs(ws, 'Error on sending message'), error);
-
-            return Promise.resolve(false);
-        }
-    }
-
-    closeConnection(ctx, ws, message) {
-        this.connections.delete(ctx.id);
-        ws.close(1000, message);
-        this.ctrl.onDisconnect?.(ctx);
-    }
-
-    withUrl(message) {
-        return `ws ${this.url} ${message}`;
-    }
-
-    withWs(ws, message) {
-        return this.withUrl(`${message}, state: ${READY_STATES[ws.readyState]}; open: ${ws.OPEN}`);
-    }
-
-    toJson(message) {
-        try {
-            return JSON.parse(message?.toString());
-        } catch (err) {
-            this.log.error(err);
-        }
-
-        return {};
-    }
+    return server;
 }
 
-function ws_server(config, log, http_server, name, _ping_period) {
-    return new WsServer(config, log, http_server, name, _ping_period);
+wsServer.asUnit = function(config, log, httpServer, ctrl, _authHttpReq, _name, _ping_period) {
+    const server = wsServer(config, log, httpServer, ctrl, _authHttpReq, _name, _ping_period);
+    return Object.assign(server, {
+        is_unit: true,
+        unitDependencies: [httpServer],
+        stop: () => {
+            server.close();
+            server._serviceCtrl.onStop(server._unitRecord);
+        }
+    });
 }
+wsServer.asUnit.__name = 'wsServer';
 
-module.exports = ws_server;
+module.exports = wsServer;

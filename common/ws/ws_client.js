@@ -91,6 +91,11 @@ class WsClient {
             this.log.info(`${this.url} ws client has error`, err);
         });
 
+        this.ws.on('unexpected-response', (data) => {
+            this.close();
+            this.log.warn(`${this.url} ws client has unexpected-response data: ${data.toString()} CLOSE`);
+        });
+
         this.ws.on('message', (message) => {
             this.log.debug(`ws ${this.url}:`, 'response=', message.toString());
             this.controller.onMessage?.(message);

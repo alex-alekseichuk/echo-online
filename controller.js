@@ -1,48 +1,40 @@
+const crypto = require('node:crypto');
+const { pipeline } = require('node:stream/promises');
 const utils = require('./common/core/utils');
 const {createClient} = require("./client");
 
-function Controller(container, config, log, server) {
-    const channel = container.inject(require('./file_tread'), {filename: config['log-file']});
+function Controller(container, config, log) {
+    const channel = container.inject(require('./file_thread'), {filename: config['log-file']});
 
     const clients = new Map();
     const ctrl = {
-        onConnect: (conn) => {
+        async onConnect(conn) {
+            conn.id = crypto.randomUUID();
             const client = createClient(conn);
             clients.set(conn.id, client);
             log.info('Client connected');
+
+            try {
+                for await (const message of client.protocol) {
+                    await this.onMessage(client, message);
+                }
+            } catch (err) {
+                log.error(err);
+            } finally {
+                clients.delete(conn.id);
+                client.protocol.end();
+                conn.close();
+            }
         },
 
-        onClose: (conn) => {
+        onDisconnect(conn) {
+            if (!clients.has(conn.id)) return;
+            clients.get(conn.id).protocol.end();
             clients.delete(conn.id);
             log.info('Client disconnected');
         },
 
-        onChunk: (conn, chunk) => {
-            if (!conn.id) {
-                log.warn('Chunk from unknown client.');
-                return;
-            }
-            const client = clients.get(conn.id);
-            if (!client) {
-                log.warn('Chunk from unknown client.');
-                return;
-            }
-
-            const messages = chunk.toString().split('\n');
-            const prefix = client.prefix;
-            client.prefix = null;
-            messages.forEach((message, i) => {
-                if (i === 0 && prefix) message += prefix;
-                if (message === '') return;
-                if (i === messages.length - 1) {
-                    client.prefix = message;
-                    return;
-                }
-                ctrl.onMessage(client, message);
-            });
-        },
-
-        onMessage: (client, message) => {
+        async onMessage(client, message) {
             const size = Buffer.byteLength(message);
             log.info(`Received [${size}]: ${message}`);
 
@@ -56,37 +48,24 @@ function Controller(container, config, log, server) {
             }
             if (client.offset === undefined) {
                 client.offset = Number(message);
-                channel.readFrom(
-                    client.offset,
-                    () => client.ws.readyState === client.ws.OPEN,
-                    (chunk, err) => {
-                        return new Promise((resolve) => {
-                            if (err) {
-                                return resolve();
-                            }
-                            if (!chunk) {
-                                return resolve();
-                            }
-                            server.sendTo(client.ws, chunk, err => {
-                                if (err) {
-                                    return resolve(false);
-                                }
-
-                                return resolve(true);
-                            });
-                        });
-                    });
+                log.info(`Client offset [${client.offset}]: ${message}`);
+                await pipeline(
+                    channel.streamFrom(client.offset),
+                    client.protocol.outgoing,
+                    { end: false },
+                );
                 return;
             }
 
             const line = `${utils.datetimeStr()} ${client.name}: ${message}\n`;
+
             channel.append(line);
-            for (const _client of Object.values(clients)) {
-                server.sendTo(_client.ws, line);
+
+            for (const _client of clients.values()) {
+                await _client.protocol.send(line);
             }
         }
     };
-    server.setController(ctrl);
     return ctrl;
 }
 

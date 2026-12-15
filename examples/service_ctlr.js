@@ -1,9 +1,20 @@
+/**
+ * Example of simple HTTP server driven by Service Controller.
+ *   - Docker/Kubernetes-ready solution
+ *   - Configurable via ENV
+ *   - Graceful shutdown on SIGTERM, SIGINT and error
+ *   - /ping 200 route for liveness  checks
+ *   - /ready 200 route for readiness checks
+ */
+
 const { parseArgs } = require('node:util');
 const {
     createContainer,
     withBeforeAfter,
     serviceCtrl,
 } = require('#core');
+const http = require("#http");
+const {consoleLog} = require('#logger');
 
 const { values: args } = parseArgs({
     options: {
@@ -17,10 +28,9 @@ const config = {
 };
 
 const container = withBeforeAfter(createContainer());
-const http = require("#http");
 container
     .addDirectly('config', config)
-    .registerAs(require('#logger').consoleLog, 'log')
+    .registerAs(consoleLog, 'log')
     .register(serviceCtrl)
     .afterRegister(container.serviceCtrl.checkUnit)
     .register(http.httpServer.asUnit, {

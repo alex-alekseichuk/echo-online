@@ -4,12 +4,24 @@
  *   |--* Clients *--|
  */
 
+
+/**
+ * Example of simple HTTP server driven by Service Controller.
+ *   - Docker/Kubernetes-ready solution
+ *   - Configurable via ENV
+ *   - Graceful shutdown on SIGTERM, SIGINT and error
+ *   - /ping 200 route for liveness  checks
+ *   - /ready 200 route for readiness checks
+ */
+
 const { parseArgs } = require('node:util');
 const {
     createContainer,
     withBeforeAfter,
     serviceCtrl,
 } = require('#core');
+const http = require("#http");
+const {consoleLog} = require('#logger');
 
 const { values: args } = parseArgs({
     options: {
@@ -25,12 +37,14 @@ const config = {
 };
 
 const container = withBeforeAfter(createContainer());
-const http = require("#http");
 container
     .addDirectly('config', config)
-    .registerAs(require('#logger').consoleLog, 'log')
+    .registerAs(consoleLog, 'log')
     .register(serviceCtrl)
     .afterRegister(container.serviceCtrl.checkUnit)
+
+    .registerAs(require('./controller'), 'ctrl')
+
     .register(http.httpServer.asUnit, {
         httpApp: (req, res) => {
             if (req.url.startsWith('/ping')) {
@@ -44,12 +58,9 @@ container
             }
         },
     })
-
-    // .registerAs(require('./ws_server'), 'server')
+    .register(require('#ws').wsServer.asUnit)
 
     // .registerAs(require('./file_tread'), {filename: container.config['log-file']}, 'channel')
-    //     .registerAs(require('./controller'), 'ctrl')
-    //     .ctrl.listen();
 
     .serviceCtrl.start();
 
