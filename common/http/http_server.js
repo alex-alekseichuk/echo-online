@@ -12,39 +12,28 @@
  *       res.end('Привет, мир!\n');
  *   }})
  * ...
- * await container.http_server.listen_p();
+ * container.http_server.listen(3000, '0.0.0.0', );
  */
 const https = require('node:https');
 const http = require('node:http');
-const EventEmitter = require('node:events');
 
-class Unit extends EventEmitter {
-    constructor(http_server, log) {
-        super();
-        this.httpServer = http_server;
-        this.log = log;
-        this.unit_ready = false;
-    }
+/**
+ * HTTP server configuration.
+ *
+ * @typedef {Object} HttpServerConfig
+ * @property {number} port - Port to listen on (1–65535).
+ * @property {string} host - Host address to bind to (e.g. '0.0.0.0').
+ * @property {boolean} secure - Whether to use HTTPS.
+ * @property {string} cert - Path to the TLS certificate.
+ * @property {string} key - Path to the TLS private key.
+ * @property {number} timeout - Socket timeout in milliseconds (0 disables timeout).
+ * @property {number} headersTimeout - Maximum time to receive complete HTTP headers, in milliseconds.
+ * @property {number} keepAliveTimeout - Maximum time to wait for additional requests on a keep-alive connection, in milliseconds.
+ * @property {number} maxHeadersCount - Maximum number of incoming request headers (0 disables the limit).
+ * @property {number} requestTimeout - Maximum time to receive the entire request, in milliseconds.
+ */
 
-    start_unit() {
-        this.http_server.listen_p().then(() => {
-            this.unit_ready = true;
-            this.emit('ready');
-        }).catch((error) => {
-            this.log.error(`unit start failed: ${error.message}`);
-            this.emit('error', error);
-        });
-    }
-
-    stop_unit() {
-        this.http_server.close(() => {
-            this.unit_ready = false;
-            this.emit('not_ready');
-        });
-    }
-}
-
-function httpServer(config, log, http_app, _name = 'http_server') {
+function httpServer(config, log, httpApp, _name = 'httpServer') {
     let server;
 
     const httpConfig = {
@@ -57,9 +46,9 @@ function httpServer(config, log, http_app, _name = 'http_server') {
         server = https.createServer({
             cert: httpConfig.cert,
             key: httpConfig.key,
-        }, http_app);
+        }, httpApp);
     } else {
-        server = http.createServer(http_app);
+        server = http.createServer(httpApp);
     }
 
     server.setTimeout(httpConfig.timeout ?? 10000); // 10s
@@ -76,63 +65,47 @@ function httpServer(config, log, http_app, _name = 'http_server') {
     //     });
     // });
 
-    // Without this, an unhandled 'error' event after startup
-    // crashes the process.
-    server.on('error', (error) => {
-        log.error(`${_name} error: ${error.message}`);
-    });
-
-    server.listen_p = function(options) {
-        if (server.listening) {
-            return Promise.resolve();
-        }
-
-        // A listen already in flight: reuse the pending promise
-        // instead of calling server.listen twice.
-        if (server._listen_p) {
-            return server._listen_p;
-        }
-
-        const host = options?.host ?? httpConfig.host;
-        const port = options?.port ?? httpConfig.port;
-
-        server._listen_p = new Promise((resolve, reject) => {
-            const onError = (error) => {
-                // Allow a retry after a failed start.
-                server._listen_p = null;
-                reject(error);
-            };
-
-            server.once('error', onError);
-
-            server.listen(port, host, () => {
-                server.removeListener('error', onError);
-                server._listen_p = null;
-
-                log.info(`${_name} started on ${host}:${port}`);
-                resolve();
-            });
-        });
-
-        return server._listen_p;
-    };
-
-    server._unit = () => new Unit(server, log);
-
     return server;
 }
 
-// [httpServer]: {
-//     port: jst.number().min(1).max(65535).done(),
-//     host: jst.string().done(),
-//     secure: jst.boolean().done(),
-//     cert: jst.string().done(),
-//     key: jst.string().done(),
-//     timeout: jst.number().min(0).done(),
-//     headersTimeout: jst.number().min(0).done(),
-//     keepAliveTimeout: jst.number().min(0).done(),
-//     maxHeadersCount: jst.number().min(1).done(),
-//     requestTimeout: jst.number().min(0).done(),
-// },
+httpServer.asUnit = function(config, log, httpApp, _name) {
+    const server = httpServer(config, log, httpApp, _name);
+    server.is_unit = true;
+
+    server.start = () => {
+        const httpConfig = {
+            host: 'localhost',
+            port: 3000,
+            ipv6Only: false,
+            ...config?.[_name],
+        };
+
+        const onError = (err) => {
+            server.removeListener('listening', onListening);
+            log.error(`Can't listen HTTP server ${_name}`, error);
+        };
+
+        const onListening = () => {
+            server.removeListener('error', onError);
+            log.info(`${_name} listening on ${httpConfig.host}:${httpConfig.port}`);
+            server._serviceCtrl.onStart(server._unitRecord);
+        };
+
+        server.once('error', onError);
+        server.once('listening', onListening);
+
+        server.listen(httpConfig);
+    };
+
+    server.stop = () => {
+        server.close(() => {
+            console.log(`HTTP server ${_name} closed`);
+            server._serviceCtrl.onStop(server._unitRecord);
+        });
+    };
+
+    return server;
+};
+httpServer.asUnit.__name = 'httpServer';
 
 module.exports = httpServer;

@@ -6,8 +6,10 @@
  * Readiness status of the dependant depends on both the state of dependency and/or its own state.
  *
  * Service Unit (AKA Unit) interface:
- *   - async start()
- *   - async stop()
+ *   - start()
+ *   - stop()
+ *   - _is_unit = true, to mark the component as unit
+ *   - _unitDependencies is optional array of unit dependencies
  *   It's called by Service Controller.
  *
  * Unit Controller interface has methods:
@@ -16,7 +18,7 @@
  *   It's triggered by the units.
  *
  * Service Controller interface has methods:
- *   - addUnit*()
+ *   - checkUnit()
  *   - start()
  *   - stop()
  *   - isReady(): bool
@@ -51,11 +53,6 @@ function serviceCtrl(container, log) {
         if (rec.status !== READY) return;
         rec.status = STOPPING;
         rec.unit.stop();
-        // if (rec.dependants) {
-        //     for (const r of rec.dependants) {
-        //         _stopUnit(r);
-        //     }
-        // }
     }
 
     const ctrl = {
@@ -96,10 +93,10 @@ function serviceCtrl(container, log) {
             return true;
         },
 
-        onStart(record) {
+        onStart(rec) {
             if (rec.status === READY) return;
             rec.status = READY;
-            log.info(`Unit ${record.name} started.`);
+            log.info(`Unit ${rec.name} started.`);
             if (rec.dependants) {
                 for (const r of rec.dependants) {
                     let ready = true;
@@ -116,10 +113,10 @@ function serviceCtrl(container, log) {
             }
         },
 
-        onStop(record) {
+        onStop(rec) {
             if (rec.status === STOPPED) return;
             rec.status = STOPPED;
-            log.info(`Unit ${record.name} stopped.`);
+            log.info(`Unit ${rec.name} stopped.`);
             if (rec.dependencies) {
                 for (const r of rec.dependencies) {
                     let stopped = true;
@@ -136,7 +133,13 @@ function serviceCtrl(container, log) {
             }
         },
 
-        addUnit(unit, _name, _dependencies) {
+        checkUnit(_container, ref, name) {
+            if (ref?.is_unit) {
+                ctrl.addUnit(ref, name);
+            }
+        },
+
+        addUnit(unit, _name) {
             const name = _name ?? unit.__name ?? unit.name;
             if (!name) {
                 log.error("Can't get the unit name.");
@@ -147,13 +150,13 @@ function serviceCtrl(container, log) {
                 name,
                 status: STOPPED,
                 unit,
-                dependencies: _dependencies,
+                dependencies: unit._unitDependencies,
             };
 
             records.push(record);
 
-            if (_dependencies) {
-                for (let dependsOn of _dependencies) {
+            if (record.dependencies) {
+                for (let dependsOn of record.dependencies) {
                     let dependsOnUnit;
                     if (typeof dependsOn === 'string') {
                         dependsOnUnit = container[dependsOn];
@@ -176,8 +179,8 @@ function serviceCtrl(container, log) {
                 }
             }
 
-            unit._unitRecord = record;
             unit._serviceCtrl = ctrl;
+            unit._unitRecord = record;
 
             return true;
         }

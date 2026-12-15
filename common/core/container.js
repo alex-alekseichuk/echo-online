@@ -246,7 +246,7 @@ function createContainer(options) {
           return null;
         }
 
-        const args = this._injectArgs(names, dependencies, factory.__name ?? factory.name);
+        const args = this._injectArgs(names, dependencies);
 
         return new factory(...args);
       }
@@ -257,10 +257,10 @@ function createContainer(options) {
         return null;
       }
 
-      return factory.apply(this, this._injectArgs(names, dependencies, factory.__name ?? factory.name));
+      return factory.apply(this, this._injectArgs(names, dependencies));
     },
 
-    _injectArgs(names, dependencies, custom_name) {
+    _injectArgs(names, dependencies) {
       const self = this;
 
       return names.map((entry) => {
@@ -278,10 +278,6 @@ function createContainer(options) {
 
         if (name === 'container') {
           return self;
-        }
-
-        if (name === 'name') {
-          return self[name] ?? custom_name;
         }
 
         // Dependencies are stored under the name-corrected key, so lookup
@@ -333,8 +329,6 @@ function createContainer(options) {
         name = dependenciesOrName;
       }
 
-      const dependencies = typeof dependenciesOrName === 'string' ? undefined : dependenciesOrName;
-
       if (!factory) {
         self._failOrWarning('Can\'t register: factory is not defined');
 
@@ -355,9 +349,11 @@ function createContainer(options) {
         return self;
       }
 
-      const ref = this.inject(factory, dependencies);
-
       const _name = name || factory.__name || factory.name;
+      const dependencies = typeof dependenciesOrName === 'string' ? {} : (dependenciesOrName ?? {});
+      dependencies.name = dependencies.name ?? _name;
+
+      const ref = this.inject(factory, dependencies);
 
       if (!ref) {
         self._failOrWarning(`Can't instantiate ${_name}`);

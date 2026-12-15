@@ -6,9 +6,6 @@ function Controller(container, config, log, server) {
 
     const clients = new Map();
     const ctrl = {
-        listen: (options) => {
-            server.listen(options);
-        },
         onConnect: (conn) => {
             const client = createClient(conn);
             clients.set(conn.id, client);
