@@ -1,11 +1,9 @@
 const crypto = require('node:crypto');
-const { pipeline } = require('node:stream/promises');
 const utils = require('./common/core/utils');
 const {createClient} = require("./client");
-const {TextProtocol} = require("./text_protocol");
 
 function Controller(container, config, log) {
-    const channel = container.inject(require('./file_thread'), {filename: config['log-file']});
+    const thread = container.inject(require('./file_thread'), {filename: config['log-file']});
 
     const clients = new Map();
     const ctrl = {
@@ -16,21 +14,21 @@ function Controller(container, config, log) {
             log.info('Client connected');
 
             try {
-                for await (const message of client.protocol) {
+                for await (const message of client) {
                     await this.onMessage(client, message);
                 }
             } catch (err) {
-                log.error(err);
+                log.error(err.toString());
             } finally {
                 clients.delete(conn.id);
-                client.protocol.end();
+                client.end();
                 conn.close();
             }
         },
 
         onDisconnect(conn) {
             if (!clients.has(conn.id)) return;
-            clients.get(conn.id).protocol.end();
+            clients.get(conn.id).end();
             clients.delete(conn.id);
             log.info('Client disconnected');
         },
@@ -39,10 +37,6 @@ function Controller(container, config, log) {
             const size = Buffer.byteLength(message);
             log.info(`Received [${size}]: ${message}`);
 
-            if (client.version === undefined) {
-                client.version = message;
-                return;
-            }
             if (client.name === undefined) {
                 client.name = message;
                 return;
@@ -50,20 +44,20 @@ function Controller(container, config, log) {
             if (client.offset === undefined) {
                 client.offset = Number(message);
                 log.info(`Client offset [${client.offset}]: ${message}`);
-                await pipeline(
-                    channel.streamFrom(client.offset),
-                    client.protocol.outgoing,
-                    { end: false },
-                );
+                await client.pipeFrom(thread.streamFrom(client.offset));
                 return;
             }
 
+            await this.cmdPostMessage(client, message);
+        },
+        async cmdPostMessage(client, message) {
             const line = `${utils.datetimeStr()} ${client.name}: ${message}\n`;
-
-            channel.append(line);
-
+            thread.append(line);
+            await this.sendAll(line);
+        },
+        async sendAll(line) {
             for (const _client of clients.values()) {
-                await _client.protocol.send(line);
+                await _client.send(line);
             }
         }
     };

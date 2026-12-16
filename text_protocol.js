@@ -1,67 +1,50 @@
 const { Transform } = require('node:stream');
 
 class Decoder extends Transform {
-    constructor(options = {}) {
+    constructor(protocol) {
         super({
-            ...options,
             writableObjectMode: false,
             readableObjectMode: true,
         });
-        this.prefix = null;
+        this.prefix = "";
+        this.protocol = protocol;
     }
 
     _transform(chunk, encoding, callback) {
-        const messages = chunk.toString().split('\n');
-        const prefix = this.prefix;
-        this.prefix = null;
-        messages.forEach((message, i) => {
-            if (i === 0 && prefix) message += prefix;
-            if (message === '') return;
-            if (i === messages.length - 1) {
-                this.prefix = message;
-                return;
+        const messages = (this.prefix + chunk.toString()).split('\n');
+        this.prefix = messages.splice(this.prefix.length - 1, 1)[0];
+        for (const message of messages.filter(message => message !== '')) {
+            if (!this.protocol.version) {
+                this.protocol.version = message;
+                if (this.protocol.version !== '2') {
+                    callback(Error('Invalid protocol version'));
+                    return;
+                }
+                continue;
             }
+
             this.push(message);
-        });
+        }
         callback();
     }
 }
 
-class TextProtocol {
-    constructor(conn) {
-        this.incoming = new Decoder();
-
-        this.outgoing = new Transform({
-            writableObjectMode: true,
-            transform(message, encoding, callback) {
-                try {
-                    callback(null, message);
-                } catch (err) {
-                    callback(err);
-                }
+function textProtocol(_options) {
+    const protocol = {
+        version: _options?.version,
+    };
+    protocol.incoming = new Decoder(protocol);
+    protocol.outgoing = new Transform({
+        writableObjectMode: true,
+        transform(message, encoding, callback) {
+            try {
+                callback(null, message);
+            } catch (err) {
+                callback(err);
             }
-        });
-
-        conn.stream.pipe(this.incoming);
-        this.outgoing.pipe(conn.stream);
-    }
-
-    [Symbol.asyncIterator]() {
-        return this.incoming[Symbol.asyncIterator]();
-    }
-
-    send(message) {
-        return new Promise((resolve, reject) => {
-            this.outgoing.write(message, err => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
-    }
-
-    end() {
-        this.outgoing.end();
-    }
+        }
+    });
+    return protocol;
 }
 
-module.exports = TextProtocol;
+module.exports = textProtocol;
