@@ -4,7 +4,6 @@
  *   |--* Clients *--|
  */
 
-
 /**
  * Example of simple HTTP server driven by Service Controller.
  *   - Docker/Kubernetes-ready solution

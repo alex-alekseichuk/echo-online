@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 const utils = require('./common/core/utils');
 const {createClient} = require("./client");
+const {TextProtocol} = require("./text_protocol");
 
 function Controller(container, config, log) {
     const channel = container.inject(require('./file_thread'), {filename: config['log-file']});
