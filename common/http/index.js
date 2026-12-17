@@ -23,4 +23,5 @@ module.exports = {
     httpServer: require('./http_server'),
     pingHttpHandler,
     notFoundHttpHandler,
+    jwtAuthHttpReq: require('./jwt_auth_http_req'),
 };

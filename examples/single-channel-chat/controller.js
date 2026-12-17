@@ -1,4 +1,5 @@
-const utils = require('./common/utils');
+// const {utils} = require('#core');
+const {utils} = require('../common/core/index.js');
 
 function Controller(server, channel) {
     const clients = {};
@@ -44,9 +45,6 @@ function Controller(server, channel) {
             });
         },
         onMessage: (client, message) => {
-            const size = Buffer.byteLength(message);
-            console.log(`Received [${size}]: ${message}`);
-
             if (client.version === undefined) {
                 client.version = message;
                 return;

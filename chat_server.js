@@ -43,7 +43,7 @@ const config = {
         .register(serviceCtrl)
         .afterRegister(container.serviceCtrl.checkUnit)
 
-        .registerAs(require('./controller'), 'ctrl')
+        .registerAs(require('./components/controller'), 'ctrl')
 
         .register(http.httpServer.asUnit, {
             httpApp: (req, res) => {
@@ -59,7 +59,7 @@ const config = {
             },
         });
     await container
-        .register(require('./jwt_auth_http_req'));
+        .register(require('#http').jwtAuthHttpReq);
     container
         .register(require('#ws').wsServer.asUnit)
 

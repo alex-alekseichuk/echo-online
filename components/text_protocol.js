@@ -23,6 +23,9 @@ class Decoder extends Transform {
                 continue;
             }
 
+            //const size = Buffer.byteLength(message);
+            // console.log(`Received [${size}]: ${message}`);
+
             this.push(message);
         }
         callback();

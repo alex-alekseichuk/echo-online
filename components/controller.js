@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const utils = require('./common/core/utils');
+const {utils} = require('#core');
 const {createClient} = require("./client");
 
 function Controller(container, config, log) {

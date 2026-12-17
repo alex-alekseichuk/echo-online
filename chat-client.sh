@@ -54,11 +54,11 @@ websocat -b "$URL" \
 < <(
 #    printf '%s\n' "1" # protocol version
 #    printf '%s\n' "$name"
-    printf '%s\n' "$offset"
+    printf '%s\r\n' "$offset"
     cat
 ) | while IFS= read -r line; do
   size=$(printf '%s' "$line" | wc -c)
   offset=$((offset + size + 1))
-  printf '%s\n' "$offset" > "$OFFSET_FILE"
+  printf '%s\r\n' "$offset" > "$OFFSET_FILE"
   echo "$line"
 done
