@@ -47,12 +47,13 @@ else
   echo "0" > "$OFFSET_FILE"
 fi
 
-websocat -b "$URL" \
-  -H="Authorization: Nick $name" \
-< <(
+token=`./generate_jwt.mjs .secret '{"version":"1","userId":"'${name}'","name":"'${name}'"}'`
 
-    printf '%s\n' "1" # protocol version
-    printf '%s\n' "$name"
+websocat -b "$URL" \
+  -H="Authorization: Bearer $token" \
+< <(
+#    printf '%s\n' "1" # protocol version
+#    printf '%s\n' "$name"
     printf '%s\n' "$offset"
     cat
 ) | while IFS= read -r line; do

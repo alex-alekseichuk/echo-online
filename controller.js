@@ -6,10 +6,17 @@ function Controller(container, config, log) {
     const thread = container.inject(require('./file_thread'), {filename: config['log-file']});
 
     const clients = new Map();
+
     const ctrl = {
         async onConnect(conn) {
             conn.id = crypto.randomUUID();
             const client = createClient(conn);
+            if (!client) {
+                log.info('Unsupported client');
+                conn.close();
+                return;
+            }
+
             clients.set(conn.id, client);
             log.info('Client connected');
 
@@ -37,10 +44,10 @@ function Controller(container, config, log) {
             const size = Buffer.byteLength(message);
             log.info(`Received [${size}]: ${message}`);
 
-            if (client.name === undefined) {
-                client.name = message;
-                return;
-            }
+            // if (client.name === undefined) {
+            //     client.name = message;
+            //     return;
+            // }
             if (client.offset === undefined) {
                 client.offset = Number(message);
                 log.info(`Client offset [${client.offset}]: ${message}`);

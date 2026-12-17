@@ -15,11 +15,11 @@ class Decoder extends Transform {
         this.prefix = messages.splice(this.prefix.length - 1, 1)[0];
         for (const message of messages.filter(message => message !== '')) {
             if (!this.protocol.version) {
-                this.protocol.version = message;
-                if (this.protocol.version !== '2') {
+                if (!supportVersion(message)) {
                     callback(Error('Invalid protocol version'));
                     return;
                 }
+                this.protocol.version = message;
                 continue;
             }
 
@@ -30,8 +30,11 @@ class Decoder extends Transform {
 }
 
 function textProtocol(_options) {
+    if (!supportVersion(_options?.version)) return null;
+
     const protocol = {
         version: _options?.version,
+        supportVersion,
     };
     protocol.incoming = new Decoder(protocol);
     protocol.outgoing = new Transform({
@@ -44,7 +47,13 @@ function textProtocol(_options) {
             }
         }
     });
+
     return protocol;
+}
+textProtocol.supportVersion = supportVersion;
+
+function supportVersion(version) {
+    return version === '1';
 }
 
 module.exports = textProtocol;

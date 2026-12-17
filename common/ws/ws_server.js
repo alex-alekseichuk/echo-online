@@ -17,7 +17,7 @@ const READY_STATES = [
 
 function wsServer(config, log, httpServer, ctrl, _authHttpReq, _name, _ping_period) {
     const name = _name ?? 'wsServer';
-    let closed = false;
+    let serverClosed = false;
 
     const url = config[name]?.path || null;
 
@@ -37,10 +37,13 @@ function wsServer(config, log, httpServer, ctrl, _authHttpReq, _name, _ping_peri
         conn.stream?.end();
         conn.ws.close(1000, 'On close');
         ctrl.onDisconnect?.(conn);
+        setTimeout(() => {
+            conn.ws.terminate();
+        }, 4000);
     }
 
     httpServer.on('upgrade', async (req, socket, head) => {
-        if (closed) {
+        if (serverClosed) {
             this.log.debug(`ws server is closed: skips upgrading ws connection`);
             return;
         }
@@ -77,11 +80,12 @@ function wsServer(config, log, httpServer, ctrl, _authHttpReq, _name, _ping_peri
         };
 
         if (_authHttpReq) {
-            conn.auth = await _authHttpReq(req);
+            const auth = await _authHttpReq(req);
+            conn.auth = auth;
 
-            if (!conn.auth) {
+            if (!auth?.userId || !auth?.name) {
                 socket.destroy();
-                log.debug(this.withUrl('unauthorized connection'));
+                log.debug(withUrl('unauthorized connection'));
                 return;
             }
         }
@@ -137,7 +141,7 @@ function wsServer(config, log, httpServer, ctrl, _authHttpReq, _name, _ping_peri
     }, _ping_period ?? 30_000);
 
     function _onClose() {
-        closed = true;
+        serverClosed = true;
         if (pingInterval) {
             clearInterval(pingInterval);
             pingInterval = null;

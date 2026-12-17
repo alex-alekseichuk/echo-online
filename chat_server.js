@@ -35,31 +35,36 @@ const config = {
     'log-file': args['log-file'] ?? './channel.log',
 };
 
-const container = withBeforeAfter(createContainer());
-container
-    .addDirectly('config', config)
-    .registerAs(consoleLog, 'log')
-    .register(serviceCtrl)
-    .afterRegister(container.serviceCtrl.checkUnit)
+(async function main() {
+    const container = withBeforeAfter(createContainer());
+    container
+        .addDirectly('config', config)
+        .registerAs(consoleLog, 'log')
+        .register(serviceCtrl)
+        .afterRegister(container.serviceCtrl.checkUnit)
 
-    .registerAs(require('./controller'), 'ctrl')
+        .registerAs(require('./controller'), 'ctrl')
 
-    .register(http.httpServer.asUnit, {
-        httpApp: (req, res) => {
-            if (req.url.startsWith('/ping')) {
-                http.pingHttpHandler(req, res);
-            } else if (req.url.startsWith('/ready') && container.serviceCtrl?.isReady() ) {
-                http.pingHttpHandler(req, res);
-            } else if (req.url.startsWith('/metrics') && container.prometheusMetricsHttpHandler) {
-                container.prometheusMetricsHttpHandler(req, res);
-            } else {
-                http.notFoundHttpHandler(req, res);
-            }
-        },
-    })
-    .register(require('#ws').wsServer.asUnit)
+        .register(http.httpServer.asUnit, {
+            httpApp: (req, res) => {
+                if (req.url.startsWith('/ping')) {
+                    http.pingHttpHandler(req, res);
+                } else if (req.url.startsWith('/ready') && container.serviceCtrl?.isReady()) {
+                    http.pingHttpHandler(req, res);
+                } else if (req.url.startsWith('/metrics') && container.prometheusMetricsHttpHandler) {
+                    container.prometheusMetricsHttpHandler(req, res);
+                } else {
+                    http.notFoundHttpHandler(req, res);
+                }
+            },
+        });
+    await container
+        .register(require('./jwt_auth_http_req'));
+    container
+        .register(require('#ws').wsServer.asUnit)
 
-    // .registerAs(require('./file_tread'), {filename: container.config['log-file']}, 'channel')
+        // .registerAs(require('./file_tread'), {filename: container.config['log-file']}, 'channel')
 
-    .serviceCtrl.start();
+        .serviceCtrl.start();
 
+})();
